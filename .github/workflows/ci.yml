@@ -1,0 +1,74 @@
+name: CI
+
+# 1. The four Opta sketches compile for the Arduino Opta (no board needed).
+# 2. The PC tools: static checks, and tests of the fake camera (loopback TCP,
+#    the test plays the Opta) and of the MQTT monitor (no broker).
+# No job talks to an Opta, a camera or the site broker.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sketches:
+    name: compile the Opta sketches
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: arduino:mbed_opta:opta
+          platforms: |
+            - name: arduino:mbed_opta
+          libraries: |
+            - name: ArduinoMqttClient
+          sketch-paths: |
+            - arduino
+          enable-warnings-report: true
+          sketches-report-path: sketches-reports
+      - name: Upload the size and warnings report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sketches-reports
+          path: sketches-reports
+          if-no-files-found: ignore
+
+  python:
+    name: PC tools (static checks and tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: python/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r python/requirements.txt pytest "ruff==0.16.9"
+      - name: Syntax errors and undefined names (ruff E9, F63, F7, F82)
+        run: ruff check --output-format=github --select E9,F63,F7,F82 python
+      - name: Every tool compiles
+        run: python -m compileall -q python
+      - name: Tests
+        run: python -m pytest -q -rs python/tests --junitxml=reports/python.xml
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-tests
+          path: reports/
+          if-no-files-found: ignore
